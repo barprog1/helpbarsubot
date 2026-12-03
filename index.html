@@ -57,20 +57,31 @@
 <div class="container">
     <!-- ЭКРАН ПОЛЬЗОВАТЕЛЯ -->
     <div id="user-view">
-        <h2>🛠 Сообщить о проблеме</h2>
-        <label>Номер аудитории:</label>
-        <input type="text" id="room" placeholder="Например: 5/301 или 4/3307">
-        
-        <label>Номер компьютера / оборудования:</label>
-        <input type="text" id="pc" placeholder="Например: ПК-5">
-        
-        <label>Что не работает?</label>
-        <textarea id="issue" rows="3" placeholder="Опишите проблему..."></textarea>
-        
-        <button id="submit-btn">Отправить заявку</button>
+        <div class="tabs">
+            <button class="tab-btn active" id="user-tab-new" onclick="switchUserTab('new')">🛠 Оставить заявку</button>
+            <button class="tab-btn" id="user-tab-list" onclick="switchUserTab('list')">📋 Мои заявки</button>
+        </div>
 
-        <h2 style="margin-top: 28px;">📋 Мои заявки</h2>
-        <div id="user-tickets">Загрузка...</div>
+        <!-- Вкладка 1: Форма -->
+        <div id="user-section-new">
+            <h2>Сообщить о проблеме</h2>
+            <label>Номер аудитории:</label>
+            <input type="text" id="room" placeholder="Например: 304 или 215а">
+            
+            <label>Номер компьютера / оборудования:</label>
+            <input type="text" id="pc" placeholder="Например: ПК-5 или Проектор">
+            
+            <label>Что не работает?</label>
+            <textarea id="issue" rows="3" placeholder="Опишите проблему..."></textarea>
+            
+            <button id="submit-btn">Отправить заявку</button>
+        </div>
+
+        <!-- Вкладка 2: Список заявок -->
+        <div id="user-section-list" class="hidden">
+            <h2>Мои заявки</h2>
+            <div id="user-tickets">Загрузка...</div>
+        </div>
     </div>
 
     <!-- ЭКРАН АДМИНИСТРАТОРА -->
@@ -90,7 +101,7 @@
 
     // ================= ВАШИ НАСТРОЙКИ =================
     const PROXY_URL = "https://script.google.com/macros/s/AKfycbyLiS2LUana-Eb2Flv39SRS5VWgcXlET3C97jnVyDvXw-imuDvb2xJd8BjYeATTLjSI/exec";
-    const ADMIN_ID = 468815211; // TELEGRAM ID
+    const ADMIN_ID = 468815211; // ВTELEGRAM ID
     
     const firebaseConfig = {
         apiKey: "AIzaSyAGGNpgyi-f4t1WBuvLUQjK04ZotpmHWVM",
@@ -112,7 +123,16 @@
     let currentFilter = 'active';
     let allTicketsCache = [];
 
-    // Отправка уведомления через скрытый Google Apps Script прокси
+    // Переключение вкладок пользователя
+    window.switchUserTab = (tab) => {
+        const isNew = (tab === 'new');
+        document.getElementById('user-tab-new').classList.toggle('active', isNew);
+        document.getElementById('user-tab-list').classList.toggle('active', !isNew);
+        document.getElementById('user-section-new').classList.toggle('hidden', !isNew);
+        document.getElementById('user-section-list').classList.toggle('hidden', isNew);
+    };
+
+    // Отправка уведомления через Google Apps Script прокси
     async function sendTgMessage(chatId, text) {
         if (!chatId || chatId === 0 || !PROXY_URL.startsWith("http")) return;
         try {
@@ -123,7 +143,7 @@
                 body: JSON.stringify({ chatId: chatId, text: text })
             });
         } catch (e) {
-            console.error("Ошибка отправки уведомления:", e);
+            console.error("Ошибка отправки:", e);
         }
     }
 
@@ -164,7 +184,7 @@
                 createdAt: Date.now()
             });
 
-            // Мгновенное уведомление админу в бот через прокси
+            // Мгновенное уведомление админу в бот
             const msg = `🚨 <b>Новая заявка!</b>\n\n🏫 <b>Аудитория:</b> ${room}\n🖥 <b>ПК:</b> ${pc}\n❓ <b>Проблема:</b> ${issue}\n👤 <b>От:</b> ${userLabel}`;
             await sendTgMessage(ADMIN_ID, msg);
 
@@ -172,6 +192,7 @@
             document.getElementById('pc').value = '';
             document.getElementById('issue').value = '';
             tg.showAlert("Заявка отправлена! Вы увидите ответ здесь, а также получите уведомление в бот.");
+            switchUserTab('list');
         } catch (e) {
             tg.showAlert("Ошибка при отправке: " + e.message);
         } finally {
@@ -286,7 +307,7 @@
                 adminComment: newComment
             });
 
-            // Дублируем уведомление пользователю в личку через прокси
+            // Дублируем уведомление пользователю в личку от имени бота
             let msg = `🔔 <b>Ответ по вашей заявке</b> (Ауд. ${ticket.room}, ПК: ${ticket.pc})\n\n📌 <b>Статус:</b> ${newStatus}`;
             if (newComment) {
                 msg += `\n💬 <b>Комментарий:</b> ${newComment}`;
