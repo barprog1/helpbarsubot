@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Техподдержка аудиторий</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background-color: var(--tg-theme-bg-color, #ffffff);
+            color: var(--tg-theme-text-color, #000000);
+            padding: 16px;
+            margin: 0;
+        }
+        .container { max-width: 500px; margin: 0 auto; }
+        h2 { margin-top: 0; font-size: 20px; }
+        label { display: block; margin-top: 12px; font-weight: 500; font-size: 14px; }
+        input, textarea, select {
+            width: 100%; padding: 10px; margin-top: 6px;
+            border: 1px solid #ccc; border-radius: 8px;
+            box-sizing: border-box; font-size: 15px;
+            background: var(--tg-theme-secondary-bg-color, #f4f4f5);
+            color: var(--tg-theme-text-color, #000000);
+        }
+        button {
+            width: 100%; padding: 12px; margin-top: 12px;
+            background-color: var(--tg-theme-button-color, #2481cc);
+            color: var(--tg-theme-button-text-color, #ffffff);
+            border: none; border-radius: 8px; font-size: 15px; font-weight: bold;
+            cursor: pointer;
+        }
+        button:disabled { opacity: 0.6; }
+        .ticket {
+            border: 1px solid #ddd; border-radius: 10px; padding: 14px;
+            margin-top: 14px; background: var(--tg-theme-secondary-bg-color, #f9f9f9);
+        }
+        .status-badge {
+            display: inline-block; padding: 4px 10px; border-radius: 6px;
+            font-size: 12px; font-weight: bold; margin-bottom: 8px;
+        }
+        .status-new { background: #ffeeba; color: #856404; }
+        .status-work { background: #b8daff; color: #004085; }
+        .status-done { background: #c3e6cb; color: #155724; }
+        .admin-reply {
+            margin-top: 8px; padding: 8px; border-radius: 6px;
+            background: rgba(36, 129, 204, 0.1); font-size: 14px;
+        }
+        .hidden { display: none; }
+        .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+        .tab-btn { margin-top: 0; background: #e0e0e0; color: #333; }
+        .tab-btn.active { background: var(--tg-theme-button-color, #2481cc); color: #fff; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <!-- ЭКРАН ПОЛЬЗОВАТЕЛЯ -->
+    <div id="user-view">
+        <h2>🛠 Сообщить о проблеме</h2>
+        <label>Номер аудитории:</label>
+        <input type="text" id="room" placeholder="Например: 304 или 215а">
+        
+        <label>Номер компьютера / оборудования:</label>
+        <input type="text" id="pc" placeholder="Например: ПК-5 или Проектор">
+        
+        <label>Что не работает?</label>
+        <textarea id="issue" rows="3" placeholder="Опишите проблему..."></textarea>
+        
+        <button id="submit-btn">Отправить заявку</button>
+
+        <h2 style="margin-top: 28px;">📋 Мои заявки</h2>
+        <div id="user-tickets">Загрузка...</div>
+    </div>
+
+    <!-- ЭКРАН АДМИНИСТРАТОРА -->
+    <div id="admin-view" class="hidden">
+        <h2>👨‍💻 Панель администратора</h2>
+        <div class="tabs">
+            <button class="tab-btn active" id="tab-active" onclick="filterAdmin('active')">Активные</button>
+            <button class="tab-btn" id="tab-done" onclick="filterAdmin('done')">Выполненные</button>
+        </div>
+        <div id="admin-tickets">Загрузка заявок...</div>
+    </div>
+</div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+    import { getFirestore, collection, addDoc, onSnapshot, doc, updateDoc } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+    // ================= ВАШИ НАСТРОЙКИ =================
+    const PROXY_URL = "https://script.google.com/macros/s/AKfycbx-VtGMyvmzjEYiMD9eYJvH6_sKUKoBji8Co0M66gMmb1PX5ljMvbQwdXHWDe2H00sZ/exec";
+    const ADMIN_ID = 468815211; // TELEGRAM ID
+    
+    const firebaseConfig = {
+        apiKey: "AIzaSyAGGNpgyi-f4t1WBuvLUQjK04ZotpmHWVM",
+        authDomain: "helpbarsubot.firebaseapp.com",
+        projectId: "helpbarsubot",
+        storageBucket: "helpbarsubot.firebasestorage.app",
+        messagingSenderId: "868042692336",
+        appId: "1:868042692336:web:82a95aba08f2ac8bc31435"
+    };
+    // ==================================================
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const tg = window.Telegram.WebApp;
+    tg.expand();
+
+    const user = tg.initDataUnsafe?.user || { id: 0, first_name: "Гость", username: "" };
+    const isAdmin = (Number(user.id) === Number(ADMIN_ID));
+    let currentFilter = 'active';
+    let allTicketsCache = [];
+
+    // Отправка уведомления через скрытый Google Apps Script прокси
+    async function sendTgMessage(chatId, text) {
+        if (!chatId || chatId === 0 || !PROXY_URL.startsWith("http")) return;
+        try {
+            await fetch(PROXY_URL, {
+                method: 'POST',
+                mode: 'no-cors',
+                headers: { 'Content-Type': 'text/plain' },
+                body: JSON.stringify({ chatId: chatId, text: text })
+            });
+        } catch (e) {
+            console.error("Ошибка отправки уведомления:", e);
+        }
+    }
+
+    // Запуск нужного интерфейса
+    if (isAdmin) {
+        document.getElementById('user-view').classList.add('hidden');
+        document.getElementById('admin-view').classList.remove('hidden');
+        listenAllTickets();
+    } else {
+        listenUserTickets();
+    }
+
+    // Отправка новой заявки пользователем
+    document.getElementById('submit-btn').addEventListener('click', async () => {
+        const room = document.getElementById('room').value.trim();
+        const pc = document.getElementById('pc').value.trim();
+        const issue = document.getElementById('issue').value.trim();
+
+        if (!room || !pc || !issue) {
+            tg.showAlert("Пожалуйста, заполните все поля!");
+            return;
+        }
+
+        const btn = document.getElementById('submit-btn');
+        btn.disabled = true;
+        btn.innerText = "Отправка...";
+
+        try {
+            const userLabel = user.username ? `${user.first_name} (@${user.username})` : user.first_name;
+            await addDoc(collection(db, "tickets"), {
+                userId: user.id,
+                userName: userLabel,
+                room: room,
+                pc: pc,
+                issue: issue,
+                status: "Новая",
+                adminComment: "",
+                createdAt: Date.now()
+            });
+
+            // Мгновенное уведомление админу в бот через прокси
+            const msg = `🚨 <b>Новая заявка!</b>\n\n🏫 <b>Аудитория:</b> ${room}\n🖥 <b>ПК:</b> ${pc}\n❓ <b>Проблема:</b> ${issue}\n👤 <b>От:</b> ${userLabel}`;
+            await sendTgMessage(ADMIN_ID, msg);
+
+            document.getElementById('room').value = '';
+            document.getElementById('pc').value = '';
+            document.getElementById('issue').value = '';
+            tg.showAlert("Заявка отправлена! Вы увидите ответ здесь, а также получите уведомление в бот.");
+        } catch (e) {
+            tg.showAlert("Ошибка при отправке: " + e.message);
+        } finally {
+            btn.disabled = false;
+            btn.innerText = "Отправить заявку";
+        }
+    });
+
+    // Загрузка заявок для обычного пользователя
+    function listenUserTickets() {
+        onSnapshot(collection(db, "tickets"), (snapshot) => {
+            const container = document.getElementById('user-tickets');
+            let myTickets = [];
+            snapshot.forEach((docSnap) => {
+                const data = docSnap.data();
+                if (Number(data.userId) === Number(user.id)) {
+                    myTickets.push(data);
+                }
+            });
+
+            myTickets.sort((a, b) => b.createdAt - a.createdAt);
+
+            if (myTickets.length === 0) {
+                container.innerHTML = "<p style='color:#777;'>У вас пока нет отправленных заявок.</p>";
+                return;
+            }
+
+            container.innerHTML = myTickets.map(data => {
+                const badgeClass = data.status === 'Новая' ? 'status-new' : (data.status === 'Принята в обработку' ? 'status-work' : 'status-done');
+                return `
+                    <div class="ticket">
+                        <span class="status-badge ${badgeClass}">${data.status}</span>
+                        <div><b>Ауд. ${data.room}</b> • ПК: ${data.pc}</div>
+                        <p style="margin: 8px 0;">${data.issue}</p>
+                        ${data.adminComment ? `<div class="admin-reply">💬 <b>Ответ администратора:</b><br>${data.adminComment}</div>` : ''}
+                    </div>
+                `;
+            }).join('');
+        });
+    }
+
+    // Загрузка всех заявок для админа
+    function listenAllTickets() {
+        onSnapshot(collection(db, "tickets"), (snapshot) => {
+            allTicketsCache = [];
+            snapshot.forEach((docSnap) => {
+                allTicketsCache.push({ id: docSnap.id, ...docSnap.data() });
+            });
+            allTicketsCache.sort((a, b) => b.createdAt - a.createdAt);
+            renderAdminTickets();
+        });
+    }
+
+    window.filterAdmin = (type) => {
+        currentFilter = type;
+        document.getElementById('tab-active').classList.toggle('active', type === 'active');
+        document.getElementById('tab-done').classList.toggle('active', type === 'done');
+        renderAdminTickets();
+    };
+
+    function renderAdminTickets() {
+        const container = document.getElementById('admin-tickets');
+        const filtered = allTicketsCache.filter(t => 
+            currentFilter === 'active' ? t.status !== 'Устранено' : t.status === 'Устранено'
+        );
+
+        if (filtered.length === 0) {
+            container.innerHTML = "<p style='color:#777;'>В этом разделе заявок нет.</p>";
+            return;
+        }
+
+        container.innerHTML = filtered.map(data => {
+            const badgeClass = data.status === 'Новая' ? 'status-new' : (data.status === 'Принята в обработку' ? 'status-work' : 'status-done');
+            return `
+                <div class="ticket">
+                    <span class="status-badge ${badgeClass}">${data.status}</span>
+                    <div><b>Ауд. ${data.room}</b> • ПК: ${data.pc}</div>
+                    <div style="font-size: 12px; color: #666; margin-top: 2px;">Отправил: ${data.userName}</div>
+                    <p style="margin: 8px 0; font-size: 15px;">${data.issue}</p>
+                    
+                    <label style="margin-top: 8px;">Статус заявки:</label>
+                    <select id="status-${data.id}">
+                        <option value="Новая" ${data.status === 'Новая' ? 'selected' : ''}>Новая</option>
+                        <option value="Принята в обработку" ${data.status === 'Принята в обработку' ? 'selected' : ''}>Принята в обработку</option>
+                        <option value="Устранено" ${data.status === 'Устранено' ? 'selected' : ''}>Устранено</option>
+                    </select>
+                    
+                    <label style="margin-top: 8px;">Ваш ответ / комментарий:</label>
+                    <textarea id="comment-${data.id}" rows="2" placeholder="Напишите ответ пользователю...">${data.adminComment || ''}</textarea>
+                    
+                    <button id="btn-${data.id}" onclick="saveReply('${data.id}')">Ответить и обновить статус</button>
+                </div>
+            `;
+        }).join('');
+    }
+
+    // Сохранение ответа админа прямо из Mini App
+    window.saveReply = async (id) => {
+        const ticket = allTicketsCache.find(t => t.id === id);
+        if (!ticket) return;
+
+        const newStatus = document.getElementById(`status-${id}`).value;
+        const newComment = document.getElementById(`comment-${id}`).value.trim();
+        const btn = document.getElementById(`btn-${id}`);
+
+        btn.disabled = true;
+        btn.innerText = "Сохранение...";
+
+        try {
+            await updateDoc(doc(db, "tickets", id), {
+                status: newStatus,
+                adminComment: newComment
+            });
+
+            // Дублируем уведомление пользователю в личку через прокси
+            let msg = `🔔 <b>Ответ по вашей заявке</b> (Ауд. ${ticket.room}, ПК: ${ticket.pc})\n\n📌 <b>Статус:</b> ${newStatus}`;
+            if (newComment) {
+                msg += `\n💬 <b>Комментарий:</b> ${newComment}`;
+            }
+            await sendTgMessage(ticket.userId, msg);
+
+            tg.showAlert("Ответ сохранен и отправлен пользователю!");
+        } catch (e) {
+            tg.showAlert("Ошибка: " + e.message);
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerText = "Ответить и обновить статус";
+            }
+        }
+    };
+</script>
+
+</body>
+</html>
